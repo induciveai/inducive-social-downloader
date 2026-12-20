@@ -105,15 +105,21 @@ def _normalize_ytdlp_info(info: dict, platform: str, url: str) -> dict:
         u = f.get("url")
         if not u:
             continue
-        # Skip m3u8 dash manifests we can't hand a caller a single URL for, but
-        # keep direct http(s) media. Keep m3u8 too (callers can play it), but
-        # de-dup.
+        # Skip non-media metadata formats (storyboards, sprites) and formats
+        # that carry neither audio nor video.
+        if (f.get("ext") or "") == "mhtml":
+            continue
+        note = (f.get("format_note") or "").lower()
+        if "storyboard" in note or "default" == note and not f.get("height"):
+            continue
+        vcodec = (f.get("vcodec") or "none") != "none"
+        acodec = (f.get("acodec") or "none") != "none"
+        if not vcodec and not acodec:
+            continue
         key = u
         if key in seen:
             continue
         seen.add(key)
-        acodec = (f.get("acodec") or "none") != "none"
-        vcodec = (f.get("vcodec") or "none") != "none"
         height = f.get("height")
         width = f.get("width")
         media.append({
