@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hmac
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -24,7 +25,22 @@ SECRET_HEADER = os.environ.get("SECRET_HEADER", "x-inducive-social-downloader-se
 GATEWAY_SECRET = os.environ.get("GATEWAY_SECRET", "")
 STORE_URL = os.environ.get("STORE_URL", "https://api.market/store/inducive/social-downloader")
 
-app = FastAPI(title="Social Downloader API", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Kick off the background per-platform health prober (first pass runs at once).
+    get_prober().start()
+    yield
+
+
+app = FastAPI(
+    title="Social Downloader API",
+    version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=lifespan,
+)
 
 
 def _json(data, status: int = 200):
