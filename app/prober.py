@@ -55,7 +55,13 @@ class Prober:
     def _loop(self):
         while True:
             for platform in PLATFORMS:
-                self._probe(platform)
+                try:
+                    self._probe(platform)
+                except Exception as e:  # never let one platform kill the probe loop
+                    self._set(platform, {
+                        "status": "error", "source": None, "last_ok": None,
+                        "reason": f"probe crashed: {type(e).__name__}: {e}",
+                    })
             time.sleep(PROBE_INTERVAL_S)
 
     def _probe(self, platform: str):
@@ -77,6 +83,8 @@ class Prober:
             result = extractors.resolve(url, platform)
         except extractors.ExtractError as e:
             reason = e.reason
+        except Exception as e:
+            reason = f"{type(e).__name__}: {e}"
         if result is not None:
             self._set(platform, {
                 "status": "ok",

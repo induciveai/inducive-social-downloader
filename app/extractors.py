@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 from datetime import datetime
 
@@ -43,22 +44,36 @@ class ExtractError(Exception):
         self.status = status
 
 
-def _run(args: list[str], timeout: int) -> str:
-    """Run a subprocess, cap its stdout, raise ExtractError on failure."""
+def _kill_proc_group(proc) -> None:
     try:
-        proc = subprocess.run(
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, OSError):
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def _run(args: list[str], timeout: int) -> str:
+    """Run a subprocess, cap its stdout, hard-kill on timeout, raise ExtractError on failure."""
+    try:
+        proc = subprocess.Popen(
             args,
-            capture_output=True,
-            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
         )
-    except subprocess.TimeoutExpired:
-        raise ExtractError("Extractor timed out.", status=504)
     except FileNotFoundError:
         raise ExtractError("Extractor binary not found.", status=500)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_proc_group(proc)
+        raise ExtractError("Extractor timed out.", status=504)
     if proc.returncode != 0:
-        raise ExtractError(_reason_from_stderr(proc.stderr))
-    out = proc.stdout or b""
+        raise ExtractError(_reason_from_stderr(err))
     if len(out) > MAX_OUTPUT_BYTES:
         raise ExtractError("Extractor output too large.", status=413)
     return out.decode("utf-8", "replace")
@@ -253,16 +268,22 @@ def _try_oembed(url: str, platform: str):
     endpoint = OEMBED_ENDPOINTS.get(platform)
     if not endpoint:
         raise ExtractError("No oEmbed fallback for this platform.")
+    import urllib.error
     import urllib.request
     import urllib.parse
     req = urllib.request.Request(
         endpoint.format(url=urllib.parse.quote(url, safe="")),
         headers={"User-Agent": "InduciveSocialDownloader/1.0 (+https://inducive.ai)"},
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        if resp.status != 200:
-            raise ExtractError(f"oEmbed returned HTTP {resp.status}.")
-        data = json.loads(resp.read().decode("utf-8", "replace"))
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status != 200:
+                raise ExtractError(f"oEmbed returned HTTP {resp.status}.")
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        raise ExtractError(f"oEmbed unavailable: {e}")
+    except json.JSONDecodeError:
+        raise ExtractError("oEmbed returned invalid JSON.")
     return {
         "platform": platform,
         "id": "",
@@ -284,20 +305,27 @@ def _try_oembed(url: str, platform: str):
 def resolve(url: str, platform: str) -> dict:
     """Run the fallback chain; raise ExtractError if every source fails."""
     errors: list[str] = []
+
+    def attempt(fn, label):
+        try:
+            return fn()
+        except ExtractError as e:
+            errors.append(f"{label}: {e.reason}")
+        except Exception as e:  # defensive: never let an unexpected exception bubble
+            errors.append(f"{label}: {type(e).__name__}: {e}")
+        return None
+
     # 1. yt-dlp
-    try:
-        return _try_ytdlp(url, platform)
-    except ExtractError as e:
-        errors.append(f"yt-dlp: {e.reason}")
+    result = attempt(lambda: _try_ytdlp(url, platform), "yt-dlp")
+    if result is not None:
+        return result
     # 2. gallery-dl (secondary, only for supported platforms)
     if platform in GALLERY_DL_PLATFORMS:
-        try:
-            return _try_gallerydl(url, platform)
-        except ExtractError as e:
-            errors.append(f"gallery-dl: {e.reason}")
+        result = attempt(lambda: _try_gallerydl(url, platform), "gallery-dl")
+        if result is not None:
+            return result
     # 3. oEmbed (metadata only)
-    try:
-        return _try_oembed(url, platform)
-    except ExtractError as e:
-        errors.append(f"oembed: {e.reason}")
+    result = attempt(lambda: _try_oembed(url, platform), "oembed")
+    if result is not None:
+        return result
     raise ExtractError("Could not resolve media from any source: " + " | ".join(errors))
