@@ -1,26 +1,40 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Social Downloader API",
+    "title": "Social Media Downloader API",
     "version": "1.0.0",
-    "description": "Resolve a public YouTube, Instagram, X (Twitter) or Facebook post URL to normalized metadata plus direct media URLs. Returns URLs + metadata only — media is never proxied, re-hosted or stored. Public content only, no login. TikTok is not yet supported (geoblocked from our egress region)."
+    "description": "Resolve a public **YouTube, Instagram, X (Twitter) or Facebook** post or video URL to normalized metadata plus a list of **direct media URLs** (video, audio and image formats with quality, dimensions and audio/video flags).\n\nYou get links and metadata only \u2014 we never proxy, re-host or store the media, so you download straight from each platform's own CDN.\n\nEvery resolve runs yt-dlp first, then falls back to a second, independent per-platform source (fxtwitter for X, the public embed player for Facebook, gallery-dl for Instagram, oEmbed for metadata), so a single source break is non-fatal.\n\n**Authentication** \u2014 send your api.market key in the `x-api-market-key` header.\n\n**Limits** \u2014 public posts only (no login); private, deleted, DRM-protected or region-locked content returns a 424; signed media URLs expire, so re-resolve when one returns 403.\n\n**Docs & status** \u2014 https://inducive.ai/social-downloader/docs/ \u00b7 https://social-downloader.inducive.ai/health"
   },
   "servers": [
-    { "url": "https://social-downloader.inducive.ai" }
+    {
+      "url": "https://prod.api.market/api/v1/inducive/social-downloader"
+    }
+  ],
+  "security": [
+    {
+      "apiMarketKey": []
+    }
   ],
   "paths": {
     "/resolve": {
       "post": {
-        "summary": "Resolve a social post URL to media URLs + metadata",
-        "description": "Takes a public post URL and returns normalized metadata (platform, id, title, author, thumbnail, duration, upload date, engagement counts) plus a list of media formats, each with a direct URL, quality, dimensions, mime type and audio/video flags. Tries yt-dlp first, then platform-specific fallbacks (fxtwitter for X, the facebook embed player, gallery-dl, oEmbed). Direct media links are signed and expire, so re-resolve when they return 403.",
         "operationId": "resolve",
+        "summary": "Resolve a social post URL to media URLs + metadata",
+        "description": "POST a public post or video URL and receive normalized metadata (platform, id, title, author, thumbnail, duration, upload date, engagement counts) plus a `media` array \u2014 one entry per available format, each with a direct CDN URL, quality, dimensions, MIME type and audio/video flags.\n\nDirect media links are signed and expire, so re-resolve the post when a link later returns 403.",
+        "security": [
+          {
+            "apiMarketKey": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["url"],
+                "required": [
+                  "url"
+                ],
                 "properties": {
                   "url": {
                     "type": "string",
@@ -37,61 +51,242 @@
             "description": "Resolved media and metadata.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ResolveResult" },
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                },
                 "example": {
                   "platform": "youtube",
                   "id": "dQw4w9WgXcQ",
                   "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                  "title": "Rick Astley - Never Gonna Give You Up (Official Music Video)",
+                  "title": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
                   "author": "Rick Astley",
-                  "author_id": "UCuAXFkgsw1L7xaCfnd5JJOw",
-                  "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                  "author_id": "@RickAstleyYT",
+                  "thumbnail": "https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/maxresdefault.webp",
                   "duration": 213,
                   "upload_date": "2009-10-25",
-                  "description": "The official video for \"Never Gonna Give You Up\"",
-                  "engagement": { "views": 1600000000, "likes": 18000000, "comments": null, "reposts": null },
+                  "description": "The official video for \u201cNever Gonna Give You Up\u201d by Rick Astley.",
+                  "engagement": {
+                    "views": 1848345823,
+                    "likes": 19594851,
+                    "comments": 2400000,
+                    "reposts": null
+                  },
                   "media": [
                     {
-                      "url": "https://rr1---sn-abc.googlevideo.com/videoplayback?...",
-                      "quality": "1080p",
-                      "width": 1920,
-                      "height": 1080,
+                      "url": "https://rr4---sn-cvh7kn6l.googlevideo.com/videoplayback?expire=...&itag=602&mime=video%2Fmp4&sig=... (signed, expires)",
+                      "quality": "602 - 256x144",
+                      "width": 256,
+                      "height": 144,
                       "ext": "mp4",
                       "mime": "video/mp4",
-                      "has_audio": true,
+                      "has_audio": false,
                       "has_video": true,
-                      "filesize": 52345678
+                      "filesize": null
                     }
                   ],
-                  "extractor": "yt-dlp(youtube)"
+                  "extractor": "yt-dlp(Youtube)"
                 }
               }
             }
           },
-          "400": { "description": "Missing or invalid URL, or an unsupported site.", "content": { "application/json": { "example": { "error": "Unsupported site. Supported: YouTube, Instagram, X (Twitter), Facebook." } } } },
-          "401": { "description": "Missing or invalid gateway key. Use the api.market gateway.", "content": { "application/json": { "example": { "error": "Use this API through https://api.market/store/inducive/social-downloader" } } } },
-          "403": { "description": "Refused address (private, link-local or internal network).", "content": { "application/json": { "example": { "error": "Refusing to fetch this address (private, link-local or internal network)." } } } },
-          "424": { "description": "Could not resolve the media: private, removed, region-locked, or transient extractor failure.", "content": { "application/json": { "example": { "error": "Video is private.", "platform": "youtube" } } } },
-          "504": { "description": "Extractor timed out.", "content": { "application/json": { "example": { "error": "Extractor timed out." } } } }
+          "400": {
+            "description": "Missing or invalid URL, or an unsupported site.",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing": {
+                    "value": {
+                      "error": "Missing \"url\". Send JSON {\"url\":\"https://...\"} or form field \"url\"."
+                    }
+                  },
+                  "unsupported": {
+                    "value": {
+                      "error": "Unsupported site. Supported: YouTube, Instagram, X (Twitter), Facebook."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid api.market key (returned by the gateway).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable error message."
+                    },
+                    "url": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The URL that failed, when relevant."
+                    },
+                    "status": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "HTTP status of the failed upstream fetch, when relevant."
+                    }
+                  }
+                },
+                "example": {
+                  "error": "No x-api-market-key or x-magicapi-key defined in headers"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused target: private, link-local or internal network address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable error message."
+                    },
+                    "url": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The URL that failed, when relevant."
+                    },
+                    "status": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "HTTP status of the failed upstream fetch, when relevant."
+                    }
+                  }
+                },
+                "example": {
+                  "error": "Refusing to fetch this address (private, link-local or internal network)."
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "Could not resolve the media: private, removed, region-locked, or transient extractor failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable error message."
+                    },
+                    "url": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The URL that failed, when relevant."
+                    },
+                    "status": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "HTTP status of the failed upstream fetch, when relevant."
+                    }
+                  }
+                },
+                "example": {
+                  "error": "Video is private.",
+                  "platform": "youtube"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for your plan (returned by the gateway).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable error message."
+                    },
+                    "url": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The URL that failed, when relevant."
+                    },
+                    "status": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "HTTP status of the failed upstream fetch, when relevant."
+                    }
+                  }
+                },
+                "example": {
+                  "error": "Rate limit exceeded. Upgrade your plan or retry later."
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Extractor timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable error message."
+                    },
+                    "url": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The URL that failed, when relevant."
+                    },
+                    "status": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "HTTP status of the failed upstream fetch, when relevant."
+                    }
+                  }
+                },
+                "example": {
+                  "error": "Extractor timed out."
+                }
+              }
+            }
+          }
         }
       }
     },
     "/platforms": {
       "get": {
-        "summary": "List supported platforms",
-        "description": "Returns the supported platforms and the available endpoints.",
         "operationId": "platforms",
+        "summary": "List supported platforms",
+        "description": "Returns the supported platforms and the available endpoints. Public \u2014 no key required.",
         "responses": {
           "200": {
             "description": "Supported platforms.",
             "content": {
               "application/json": {
                 "example": {
-                  "platforms": ["youtube", "instagram", "x", "facebook"],
+                  "platforms": [
+                    "youtube",
+                    "instagram",
+                    "x",
+                    "facebook"
+                  ],
                   "endpoints": {
-                    "/resolve": { "method": "POST", "body": { "url": "https://..." } },
-                    "/health": { "method": "GET" },
-                    "/platforms": { "method": "GET" }
+                    "/resolve": {
+                      "method": "POST",
+                      "body": {
+                        "url": "https://..."
+                      }
+                    },
+                    "/health": {
+                      "method": "GET"
+                    },
+                    "/platforms": {
+                      "method": "GET"
+                    }
                   }
                 }
               }
@@ -102,9 +297,9 @@
     },
     "/health": {
       "get": {
-        "summary": "Live per-platform status",
-        "description": "Reports real, cached per-platform status from a background probe that resolves one public URL per platform on a schedule. The probe runs yt-dlp then falls back to oEmbed, so a platform break is visible before it reaches buyers.",
         "operationId": "health",
+        "summary": "Live per-platform status",
+        "description": "Reports real, cached per-platform status from a background probe that resolves one public URL per platform on a schedule (yt-dlp, then per-platform fallbacks). Public \u2014 no key required.",
         "responses": {
           "200": {
             "description": "Per-platform health.",
@@ -115,10 +310,34 @@
                   "service": "social-downloader",
                   "gateway": "https://api.market/store/inducive/social-downloader",
                   "platforms": {
-                    "youtube": { "status": "ok", "source": "yt-dlp(youtube)", "last_ok": 1797744000, "reason": null, "media_count": 12 },
-                    "instagram": { "status": "ok", "source": "yt-dlp(instagram)", "last_ok": 1797744000, "reason": null, "media_count": 6 },
-                    "x": { "status": "ok", "source": "fxtwitter", "last_ok": 1797744000, "reason": null, "media_count": 3 },
-                    "facebook": { "status": "ok", "source": "yt-dlp(facebook)", "last_ok": 1797744000, "reason": null, "media_count": 8 }
+                    "youtube": {
+                      "status": "ok",
+                      "source": "yt-dlp(youtube)",
+                      "last_ok": 1797744000,
+                      "reason": null,
+                      "media_count": 12
+                    },
+                    "instagram": {
+                      "status": "ok",
+                      "source": "yt-dlp(instagram)",
+                      "last_ok": 1797744000,
+                      "reason": null,
+                      "media_count": 6
+                    },
+                    "x": {
+                      "status": "ok",
+                      "source": "fxtwitter",
+                      "last_ok": 1797744000,
+                      "reason": null,
+                      "media_count": 3
+                    },
+                    "facebook": {
+                      "status": "ok",
+                      "source": "yt-dlp(facebook)",
+                      "last_ok": 1797744000,
+                      "reason": null,
+                      "media_count": 8
+                    }
                   }
                 }
               }
@@ -129,47 +348,155 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "apiMarketKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-market-key",
+        "description": "Your api.market API key. Get one from the api.market dashboard under the product's plans."
+      }
+    },
     "schemas": {
       "MediaFormat": {
         "type": "object",
         "properties": {
-          "url": { "type": "string", "description": "Direct media URL on the platform CDN. Signed and expiring; re-resolve the post when it 403s." },
-          "quality": { "type": ["string", "null"], "description": "Human quality label, e.g. 1080p, or the raw format id." },
-          "width": { "type": ["integer", "null"], "description": "Pixel width when known." },
-          "height": { "type": ["integer", "null"], "description": "Pixel height when known." },
-          "ext": { "type": ["string", "null"], "description": "File extension, e.g. mp4." },
-          "mime": { "type": ["string", "null"], "description": "MIME type, e.g. video/mp4." },
-          "has_audio": { "type": "boolean", "description": "Whether the stream carries audio." },
-          "has_video": { "type": "boolean", "description": "Whether the stream carries video." },
-          "filesize": { "type": ["integer", "null"], "description": "Bytes when known." }
+          "url": {
+            "type": "string",
+            "description": "Direct media URL on the platform CDN. Signed and expiring; re-resolve the post when it returns 403."
+          },
+          "quality": {
+            "type": "string",
+            "nullable": true,
+            "description": "Quality label (e.g. 1080p) or the raw yt-dlp format id."
+          },
+          "width": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Pixel width when known."
+          },
+          "height": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Pixel height when known."
+          },
+          "ext": {
+            "type": "string",
+            "nullable": true,
+            "description": "File extension, e.g. mp4."
+          },
+          "mime": {
+            "type": "string",
+            "nullable": true,
+            "description": "MIME type, e.g. video/mp4."
+          },
+          "has_audio": {
+            "type": "boolean",
+            "description": "Whether the stream carries an audio track."
+          },
+          "has_video": {
+            "type": "boolean",
+            "description": "Whether the stream carries a video track."
+          },
+          "filesize": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Bytes, when known."
+          }
         }
       },
       "Engagement": {
         "type": "object",
         "properties": {
-          "views": { "type": ["integer", "null"] },
-          "likes": { "type": ["integer", "null"] },
-          "comments": { "type": ["integer", "null"] },
-          "reposts": { "type": ["integer", "null"] }
+          "views": {
+            "type": "integer",
+            "nullable": true,
+            "description": "View count, when the platform exposes it."
+          },
+          "likes": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Like count, when exposed."
+          },
+          "comments": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Comment count, when exposed."
+          },
+          "reposts": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Repost / share count, when exposed."
+          }
         }
       },
       "ResolveResult": {
         "type": "object",
         "properties": {
-          "platform": { "type": "string", "description": "One of youtube, instagram, x, facebook." },
-          "id": { "type": "string", "description": "Platform post/video id." },
-          "url": { "type": "string", "description": "The canonical post URL." },
-          "title": { "type": ["string", "null"], "description": "Caption or video title." },
-          "author": { "type": ["string", "null"], "description": "Author / channel / uploader display name." },
-          "author_id": { "type": ["string", "null"], "description": "Author's platform id or profile URL." },
-          "thumbnail": { "type": ["string", "null"], "description": "Thumbnail / cover image URL." },
-          "duration": { "type": ["integer", "string", "null"], "description": "Duration in seconds, or a human string, when known." },
-          "upload_date": { "type": ["string", "null"], "description": "Upload date, YYYY-MM-DD when parsable." },
-          "description": { "type": ["string", "null"], "description": "Caption / description." },
-          "engagement": { "$ref": "#/components/schemas/Engagement" },
-          "media": { "type": "array", "items": { "$ref": "#/components/schemas/MediaFormat" } },
-          "extractor": { "type": "string", "description": "The source that resolved the media, e.g. yt-dlp(youtube), gallery-dl, oembed." },
-          "metadata_only": { "type": "boolean", "description": "true when the oEmbed fallback returned metadata but no media URLs." }
+          "platform": {
+            "type": "string",
+            "description": "One of youtube, instagram, x, facebook."
+          },
+          "id": {
+            "type": "string",
+            "description": "Platform post/video id."
+          },
+          "url": {
+            "type": "string",
+            "description": "The canonical post/video URL."
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "Caption or video title."
+          },
+          "author": {
+            "type": "string",
+            "nullable": true,
+            "description": "Author / channel / uploader display name."
+          },
+          "author_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Author's platform handle or profile URL."
+          },
+          "thumbnail": {
+            "type": "string",
+            "nullable": true,
+            "description": "Thumbnail / cover image URL."
+          },
+          "duration": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Duration in seconds (or a human string), when known."
+          },
+          "upload_date": {
+            "type": "string",
+            "nullable": true,
+            "description": "Upload date, YYYY-MM-DD when parsable."
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "Caption / description."
+          },
+          "engagement": {
+            "$ref": "#/components/schemas/Engagement"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaFormat"
+            },
+            "description": "Direct media formats."
+          },
+          "extractor": {
+            "type": "string",
+            "description": "The source that resolved the media, e.g. yt-dlp(Youtube), gallery-dl, oembed."
+          },
+          "metadata_only": {
+            "type": "boolean",
+            "description": "true when the oEmbed fallback returned metadata but no media URLs."
+          }
         }
       }
     }
