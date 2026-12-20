@@ -23,13 +23,12 @@ PROBE_INTERVAL_S = int(os.environ.get("PROBE_INTERVAL_S", "900"))  # 15 min
 # fails the platform is reported degraded, which is the point of the probe.
 DEFAULT_PROBE_URLS = {
     "youtube": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-    "tiktok": "https://www.tiktok.com/@tiktok/video/6807491984882765062",
-    "instagram": "https://www.instagram.com/p/C8l7JRjR5YF/",
-    "x": "https://x.com/nasa/status/1889832560500134106",
-    "facebook": "https://www.facebook.com/facebook/videos/10155104142387357/",
+    "instagram": "https://www.instagram.com/reel/Dg0iHhQK_Q9/",
+    "x": "https://x.com/NASA/status/2094024294988701975",
+    "facebook": "https://www.facebook.com/NASA/videos/439461080913195/",
 }
 
-PLATFORMS = ["youtube", "tiktok", "instagram", "x", "facebook"]
+PLATFORMS = ["youtube", "instagram", "x", "facebook"]
 
 
 class Prober:

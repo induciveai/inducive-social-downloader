@@ -1,23 +1,25 @@
 # Social Downloader API — Inducive
 
-Resolve a public YouTube, TikTok, Instagram, X (Twitter) or Facebook post URL to
+Resolve a public YouTube, Instagram, X (Twitter) or Facebook post URL to
 normalized metadata plus direct media URLs. Sold through the
 [api.market](https://api.market/store/inducive/social-downloader) gateway.
 
 - `POST /resolve {url}` → normalized JSON (platform, id, title, author, thumbnail,
   duration, upload date, engagement, `media[]` with direct URLs + formats).
 - `GET /platforms` → supported platforms.
-- `GET /health` → cached per-platform status from a background probe (yt-dlp → gallery-dl → oEmbed).
+- `GET /health` → cached per-platform status from a background probe (yt-dlp → per-platform fallbacks).
 
 We return URLs + metadata only — media is never proxied, re-hosted or stored.
 Public content only, no login.
 
 ## Reliability design
 
-Per platform, a fallback chain: **yt-dlp** (primary, all 5) → **gallery-dl**
-(secondary, Instagram/X/TikTok) → **oEmbed** (metadata fallback, YouTube/TikTok/
-Facebook). A single source break is non-fatal; `/health` surfaces the break the
-day it happens.
+Per platform, a fallback chain: **yt-dlp** (primary, all four) → a platform-
+specific fallback that survives our datacenter egress IP — **fxtwitter** (X),
+**facebook embed player** (Facebook), **gallery-dl** (Instagram/X), **oEmbed**
+(YouTube/Facebook metadata). TikTok is not in v1: TikTok hard-geoblocks India, and
+inducive-1 egresses from India. A single source break is non-fatal; `/health`
+surfaces the break the day it happens.
 
 ## Hardening
 

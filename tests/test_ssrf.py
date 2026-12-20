@@ -9,8 +9,6 @@ def test_whitelists_supported_platforms():
         "https://www.youtube.com/watch?v=dQw4w9WgXcQ": "youtube",
         "https://youtu.be/dQw4w9WgXcQ": "youtube",
         "https://m.youtube.com/watch?v=dQw4w9WgXcQ": "youtube",
-        "https://www.tiktok.com/@user/video/123": "tiktok",
-        "https://vm.tiktok.com/abc/": "tiktok",
         "https://www.instagram.com/p/ABC123/": "instagram",
         "https://x.com/user/status/123": "x",
         "https://twitter.com/user/status/123": "x",

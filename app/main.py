@@ -1,7 +1,7 @@
 """Social Downloader API — Inducive (inducive.ai).
 
 Multi-platform media URL resolver: POST /resolve turns a public YouTube,
-TikTok, Instagram, X (Twitter) or Facebook post URL into normalized metadata
+Instagram, X (Twitter) or Facebook post URL into normalized metadata
 plus a list of direct media URLs (and formats). We return URLs + metadata only
 and never proxy, re-host or store the media.
 
@@ -132,7 +132,7 @@ async def resolve(request: Request):
 def index():
     return _json({
         "name": "Social Downloader API",
-        "description": "Resolve a public social post URL to media URLs + metadata (YouTube, TikTok, Instagram, X, Facebook).",
+        "description": "Resolve a public social post URL to media URLs + metadata (YouTube, Instagram, X, Facebook).",
         "gateway": STORE_URL,
         "endpoints": {
             "/resolve": {"method": "POST", "body": {"url": "https://..."}},

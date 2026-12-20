@@ -21,14 +21,14 @@ def test_health_is_public_and_shaped():
     assert r.status_code == 200
     body = r.json()
     assert body["service"] == "social-downloader"
-    for p in ("youtube", "tiktok", "instagram", "x", "facebook"):
+    for p in ("youtube", "instagram", "x", "facebook"):
         assert p in body["platforms"]
 
 
 def test_platforms_is_public():
     r = client.get("/platforms")
     assert r.status_code == 200
-    assert set(r.json()["platforms"]) == {"youtube", "tiktok", "instagram", "x", "facebook"}
+    assert set(r.json()["platforms"]) == {"youtube", "instagram", "x", "facebook"}
 
 
 def test_direct_resolve_without_secret_is_401():

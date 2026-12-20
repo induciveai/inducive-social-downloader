@@ -21,8 +21,6 @@ PLATFORM_HOST_SUFFIXES: dict[str, str] = {
     "youtube.com": "youtube",
     "youtu.be": "youtube",
     "m.youtube.com": "youtube",
-    "tiktok.com": "tiktok",
-    "vm.tiktok.com": "tiktok",
     "instagram.com": "instagram",
     "facebook.com": "facebook",
     "fb.watch": "facebook",
@@ -143,5 +141,5 @@ def validate_target(raw: str, *, for_oembed: bool = False) -> tuple[str, str]:
         raise SSRFError(403, "Refusing to fetch this address (private, link-local or internal network).")
     platform = platform_for_host(host)
     if platform is None:
-        raise SSRFError(400, "Unsupported site. Supported: YouTube, TikTok, Instagram, X (Twitter), Facebook.")
+        raise SSRFError(400, "Unsupported site. Supported: YouTube, Instagram, X (Twitter), Facebook.")
     return parts.geturl(), platform

@@ -18,6 +18,7 @@ import re
 import signal
 import subprocess
 from datetime import datetime
+from typing import Callable
 
 # Hard caps.
 EXTRACT_TIMEOUT_S = int(os.environ.get("EXTRACT_TIMEOUT_S", "20"))
@@ -27,12 +28,12 @@ YDL_BIN = os.environ.get("YDL_BIN", "yt-dlp")
 GDL_BIN = os.environ.get("GDL_BIN", "gallery-dl")
 
 # Platforms gallery-dl can help with (secondary source).
-GALLERY_DL_PLATFORMS = {"instagram", "x", "tiktok"}
+GALLERY_DL_PLATFORMS = {"instagram", "x"}
 
 # oEmbed endpoints for the metadata-only fallback.
+# TikTok removed from v1: geoblocked from inducive-1's India egress.
 OEMBED_ENDPOINTS = {
     "youtube": "https://www.youtube.com/oembed?format=json&url={url}",
-    "tiktok": "https://www.tiktok.com/oembed?url={url}",
     "facebook": "https://www.facebook.com/plugins/post/oembed.json/?url={url}",
 }
 
@@ -302,30 +303,151 @@ def _try_oembed(url: str, platform: str):
     }
 
 
-def resolve(url: str, platform: str) -> dict:
-    """Run the fallback chain; raise ExtractError if every source fails."""
-    errors: list[str] = []
+def _unescape_json_url(raw: str) -> str:
+    """Undo the JSON string escaping seen in embedded HTML blobs (\\/ for / and
+    \\uXXXX code points for &, =, etc.)."""
+    s = raw.replace("\\/", "/")
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), s)
 
-    def attempt(fn, label):
+
+def _try_fxtwitter(url: str, platform: str):
+    """X fallback: api.fxtwitter.com/status/{id} returns full tweet JSON incl.
+    media.videos[] — confirmed to work from the datacenter egress IP too."""
+    import urllib.error
+    import urllib.request
+    m = re.search(r"(?:x\.com|twitter\.com)/[^/]+/status/(\d+)", url)
+    if not m:
+        raise ExtractError("Not an X/Twitter status URL.")
+    tid = m.group(1)
+    req = urllib.request.Request(
+        f"https://api.fxtwitter.com/status/{tid}",
+        headers={"User-Agent": "InduciveSocialDownloader/1.0 (+https://inducive.ai)"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status != 200:
+                raise ExtractError(f"fxtwitter returned HTTP {resp.status}.")
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        raise ExtractError(f"fxtwitter unavailable: {e}")
+    except json.JSONDecodeError:
+        raise ExtractError("fxtwitter returned invalid JSON.")
+    tweet = data.get("tweet") or {}
+    author = tweet.get("author") or {}
+    media = []
+    for v in (tweet.get("media") or {}).get("videos") or []:
+        u = v.get("url")
+        if not u:
+            continue
+        media.append({
+            "url": u, "quality": v.get("format"), "width": v.get("width"),
+            "height": v.get("height"), "ext": None, "mime": None,
+            "has_audio": True, "has_video": True, "filesize": None,
+        })
+    if not media:
+        for ph in (tweet.get("media") or {}).get("photos") or []:
+            u = ph.get("url")
+            if u:
+                media.append({
+                    "url": u, "quality": None, "width": ph.get("width"),
+                    "height": ph.get("height"), "ext": None, "mime": "image/jpeg",
+                    "has_audio": False, "has_video": False, "filesize": None,
+                })
+    if not media:
+        raise ExtractError("No media found in fxtwitter response.")
+    return {
+        "platform": platform,
+        "id": str(tweet.get("id") or tid),
+        "url": tweet.get("url") or url,
+        "title": tweet.get("text"),
+        "author": author.get("name"),
+        "author_id": author.get("screen_name"),
+        "thumbnail": None,
+        "duration": None,
+        "upload_date": None,
+        "description": None,
+        "engagement": {
+            "views": None,
+            "likes": tweet.get("likes"),
+            "comments": tweet.get("replies"),
+            "reposts": tweet.get("retweets"),
+        },
+        "media": media,
+        "extractor": "fxtwitter",
+    }
+
+
+def _try_facebook_embed(url: str, platform: str):
+    """Facebook fallback: the public embed player plugins/video.php?href=<post>
+    inlines real fbcdn hd_src/sd_src URLs — confirmed from the DC egress IP."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    src = "https://www.facebook.com/plugins/video.php?href=" + urllib.parse.quote(url, safe="")
+    req = urllib.request.Request(
+        src,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; InduciveSocialDownloader/1.0; +https://inducive.ai)"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            if resp.status != 200:
+                raise ExtractError(f"facebook embed returned HTTP {resp.status}.")
+            html = resp.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        raise ExtractError(f"facebook embed unavailable: {e}")
+    media = []
+    for key, quality in (("hd_src", "hd"), ("sd_src", "sd")):
+        m = re.search(rf'"{key}"\s*:\s*"([^"]+)"', html)
+        if not m:
+            continue
+        media.append({
+            "url": _unescape_json_url(m.group(1)),
+            "quality": quality, "width": None, "height": None, "ext": "mp4",
+            "mime": "video/mp4", "has_audio": True, "has_video": True,
+            "filesize": None,
+        })
+    if not media:
+        raise ExtractError("No media found in facebook embed player.")
+    return {
+        "platform": platform,
+        "id": "",
+        "url": url,
+        "title": None,
+        "author": None,
+        "author_id": None,
+        "thumbnail": None,
+        "duration": None,
+        "upload_date": None,
+        "description": None,
+        "engagement": {},
+        "media": media,
+        "extractor": "facebook-embed",
+    }
+
+
+# Fallback chain per platform, tried in order. yt-dlp is the primary source for
+# all four; the platform-specific fallbacks are confirmed to survive the
+# datacenter egress IP (re-tested live 2026-12-20, zero cookies).
+PLATFORM_FALLBACKS: dict[str, list[tuple[str, Callable]]] = {
+    "youtube": [("yt-dlp", _try_ytdlp), ("oembed", _try_oembed)],
+    "instagram": [("yt-dlp", _try_ytdlp), ("gallery-dl", _try_gallerydl)],
+    "x": [("yt-dlp", _try_ytdlp), ("fxtwitter", _try_fxtwitter), ("gallery-dl", _try_gallerydl)],
+    "facebook": [("yt-dlp", _try_ytdlp), ("embed", _try_facebook_embed), ("oembed", _try_oembed)],
+}
+
+
+def resolve(url: str, platform: str) -> dict:
+    """Run the per-platform fallback chain; raise ExtractError if all fail."""
+    errors: list[str] = []
+    for label, fn in PLATFORM_FALLBACKS.get(platform, []):
+        if label == "gallery-dl" and platform not in GALLERY_DL_PLATFORMS:
+            continue
         try:
-            return fn()
+            return fn(url, platform)
         except ExtractError as e:
             errors.append(f"{label}: {e.reason}")
         except Exception as e:  # defensive: never let an unexpected exception bubble
             errors.append(f"{label}: {type(e).__name__}: {e}")
-        return None
-
-    # 1. yt-dlp
-    result = attempt(lambda: _try_ytdlp(url, platform), "yt-dlp")
-    if result is not None:
-        return result
-    # 2. gallery-dl (secondary, only for supported platforms)
-    if platform in GALLERY_DL_PLATFORMS:
-        result = attempt(lambda: _try_gallerydl(url, platform), "gallery-dl")
-        if result is not None:
-            return result
-    # 3. oEmbed (metadata only)
-    result = attempt(lambda: _try_oembed(url, platform), "oembed")
-    if result is not None:
-        return result
+    if not errors:
+        raise ExtractError("No source available for this platform.")
     raise ExtractError("Could not resolve media from any source: " + " | ".join(errors))

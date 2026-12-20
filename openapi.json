@@ -3,7 +3,7 @@
   "info": {
     "title": "Social Downloader API",
     "version": "1.0.0",
-    "description": "Resolve a public YouTube, TikTok, Instagram, X (Twitter) or Facebook post URL to normalized metadata plus direct media URLs. Returns URLs + metadata only — media is never proxied, re-hosted or stored. Public content only, no login."
+    "description": "Resolve a public YouTube, Instagram, X (Twitter) or Facebook post URL to normalized metadata plus direct media URLs. Returns URLs + metadata only — media is never proxied, re-hosted or stored. Public content only, no login. TikTok is not yet supported (geoblocked from our egress region)."
   },
   "servers": [
     { "url": "https://social-downloader.inducive.ai" }
@@ -12,7 +12,7 @@
     "/resolve": {
       "post": {
         "summary": "Resolve a social post URL to media URLs + metadata",
-        "description": "Takes a public post URL and returns normalized metadata (platform, id, title, author, thumbnail, duration, upload date, engagement counts) plus a list of media formats, each with a direct URL, quality, dimensions, mime type and audio/video flags. Tries yt-dlp, then gallery-dl, then an oEmbed metadata fallback. Direct media links are signed and expire, so re-resolve when they return 403.",
+        "description": "Takes a public post URL and returns normalized metadata (platform, id, title, author, thumbnail, duration, upload date, engagement counts) plus a list of media formats, each with a direct URL, quality, dimensions, mime type and audio/video flags. Tries yt-dlp first, then platform-specific fallbacks (fxtwitter for X, the facebook embed player, gallery-dl, oEmbed). Direct media links are signed and expire, so re-resolve when they return 403.",
         "operationId": "resolve",
         "requestBody": {
           "required": true,
@@ -68,7 +68,7 @@
               }
             }
           },
-          "400": { "description": "Missing or invalid URL, or an unsupported site.", "content": { "application/json": { "example": { "error": "Unsupported site. Supported: YouTube, TikTok, Instagram, X (Twitter), Facebook." } } } },
+          "400": { "description": "Missing or invalid URL, or an unsupported site.", "content": { "application/json": { "example": { "error": "Unsupported site. Supported: YouTube, Instagram, X (Twitter), Facebook." } } } },
           "401": { "description": "Missing or invalid gateway key. Use the api.market gateway.", "content": { "application/json": { "example": { "error": "Use this API through https://api.market/store/inducive/social-downloader" } } } },
           "403": { "description": "Refused address (private, link-local or internal network).", "content": { "application/json": { "example": { "error": "Refusing to fetch this address (private, link-local or internal network)." } } } },
           "424": { "description": "Could not resolve the media: private, removed, region-locked, or transient extractor failure.", "content": { "application/json": { "example": { "error": "Video is private.", "platform": "youtube" } } } },
@@ -87,7 +87,7 @@
             "content": {
               "application/json": {
                 "example": {
-                  "platforms": ["youtube", "tiktok", "instagram", "x", "facebook"],
+                  "platforms": ["youtube", "instagram", "x", "facebook"],
                   "endpoints": {
                     "/resolve": { "method": "POST", "body": { "url": "https://..." } },
                     "/health": { "method": "GET" },
@@ -116,9 +116,8 @@
                   "gateway": "https://api.market/store/inducive/social-downloader",
                   "platforms": {
                     "youtube": { "status": "ok", "source": "yt-dlp(youtube)", "last_ok": 1797744000, "reason": null, "media_count": 12 },
-                    "tiktok": { "status": "ok", "source": "oembed", "last_ok": 1797744000, "reason": null, "media_count": 0 },
                     "instagram": { "status": "ok", "source": "yt-dlp(instagram)", "last_ok": 1797744000, "reason": null, "media_count": 6 },
-                    "x": { "status": "ok", "source": "gallery-dl", "last_ok": 1797744000, "reason": null, "media_count": 3 },
+                    "x": { "status": "ok", "source": "fxtwitter", "last_ok": 1797744000, "reason": null, "media_count": 3 },
                     "facebook": { "status": "ok", "source": "yt-dlp(facebook)", "last_ok": 1797744000, "reason": null, "media_count": 8 }
                   }
                 }
@@ -157,7 +156,7 @@
       "ResolveResult": {
         "type": "object",
         "properties": {
-          "platform": { "type": "string", "description": "One of youtube, tiktok, instagram, x, facebook." },
+          "platform": { "type": "string", "description": "One of youtube, instagram, x, facebook." },
           "id": { "type": "string", "description": "Platform post/video id." },
           "url": { "type": "string", "description": "The canonical post URL." },
           "title": { "type": ["string", "null"], "description": "Caption or video title." },
