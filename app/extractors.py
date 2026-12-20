@@ -324,7 +324,7 @@ def _try_fxtwitter(url: str, platform: str):
         headers={"User-Agent": "InduciveSocialDownloader/1.0 (+https://inducive.ai)"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=20) as resp:
             if resp.status != 200:
                 raise ExtractError(f"fxtwitter returned HTTP {resp.status}.")
             data = json.loads(resp.read().decode("utf-8", "replace"))
