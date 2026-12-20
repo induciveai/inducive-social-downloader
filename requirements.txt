@@ -1,0 +1,7 @@
+# Runtime deps. yt-dlp and gallery-dl are intentionally unpinned: extractors
+# break when platforms change, and a rebuild that pulls the latest is the only
+# cheap way to stay current. fastapi/uvicorn are stable.
+fastapi
+uvicorn
+yt-dlp
+gallery-dl

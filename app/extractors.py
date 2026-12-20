@@ -1,0 +1,297 @@
+"""Per-platform extraction with fallback.
+
+Chain per platform:
+  1. yt-dlp (primary) — all 5 platforms, returns full media URLs + metadata.
+  2. gallery-dl (secondary) — Instagram / X (Twitter) / TikTok.
+  3. oEmbed (metadata/thumbnail fallback) — YouTube / TikTok / Facebook.
+
+We resolve a URL and return metadata + media URLs only. We never proxy,
+re-host or store the media files; callers download directly from the platform
+CDN. All extractors run as subprocesses with a hard timeout and an output size
+cap, so a stuck or runaway extractor cannot wedge the service.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from datetime import datetime
+
+# Hard caps.
+EXTRACT_TIMEOUT_S = int(os.environ.get("EXTRACT_TIMEOUT_S", "20"))
+MAX_OUTPUT_BYTES = int(os.environ.get("MAX_OUTPUT_BYTES", str(2 * 1024 * 1024)))  # 2 MB JSON cap
+
+YDL_BIN = os.environ.get("YDL_BIN", "yt-dlp")
+GDL_BIN = os.environ.get("GDL_BIN", "gallery-dl")
+
+# Platforms gallery-dl can help with (secondary source).
+GALLERY_DL_PLATFORMS = {"instagram", "x", "tiktok"}
+
+# oEmbed endpoints for the metadata-only fallback.
+OEMBED_ENDPOINTS = {
+    "youtube": "https://www.youtube.com/oembed?format=json&url={url}",
+    "tiktok": "https://www.tiktok.com/oembed?url={url}",
+    "facebook": "https://www.facebook.com/plugins/post/oembed.json/?url={url}",
+}
+
+
+class ExtractError(Exception):
+    def __init__(self, reason: str, *, status: int = 424):
+        super().__init__(reason)
+        self.reason = reason
+        self.status = status
+
+
+def _run(args: list[str], timeout: int) -> str:
+    """Run a subprocess, cap its stdout, raise ExtractError on failure."""
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            timeout=timeout,
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        )
+    except subprocess.TimeoutExpired:
+        raise ExtractError("Extractor timed out.", status=504)
+    except FileNotFoundError:
+        raise ExtractError("Extractor binary not found.", status=500)
+    if proc.returncode != 0:
+        raise ExtractError(_reason_from_stderr(proc.stderr))
+    out = proc.stdout or b""
+    if len(out) > MAX_OUTPUT_BYTES:
+        raise ExtractError("Extractor output too large.", status=413)
+    return out.decode("utf-8", "replace")
+
+
+def _reason_from_stderr(stderr: bytes) -> str:
+    text = (stderr or b"").decode("utf-8", "replace")
+    # Map yt-dlp's known error strings to honest reasons.
+    low = text.lower()
+    if "private video" in low or "video is private" in low:
+        return "Video is private."
+    if "removed" in low or "deleted" in low:
+        return "Video has been removed or deleted."
+    if "not available in your country" in low or "region" in low and "blocked" in low:
+        return "Not available in this region."
+    if "unable to download" in low or "unsupported url" in low:
+        return "Unsupported URL for this extractor."
+    if "members-only" in low or "premium" in low:
+        return "Content requires login or a paid account."
+    if "sign in" in low or "login" in low:
+        return "Requires authentication (not supported)."
+    # Last line of stderr is usually the human-readable error.
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if lines:
+        return f"Extractor failed: {lines[-1][:200]}"
+    return "Extractor failed."
+
+
+def _normalize_ytdlp_info(info: dict, platform: str, url: str) -> dict:
+    """Turn a yt-dlp info dict into our normalized response."""
+    def pick(*keys):
+        for k in keys:
+            v = info.get(k)
+            if v is not None and v != "":
+                return v
+        return None
+
+    formats = info.get("formats") or []
+    media = []
+    seen = set()
+    for f in formats:
+        if not isinstance(f, dict):
+            continue
+        u = f.get("url")
+        if not u:
+            continue
+        # Skip m3u8 dash manifests we can't hand a caller a single URL for, but
+        # keep direct http(s) media. Keep m3u8 too (callers can play it), but
+        # de-dup.
+        key = u
+        if key in seen:
+            continue
+        seen.add(key)
+        acodec = (f.get("acodec") or "none") != "none"
+        vcodec = (f.get("vcodec") or "none") != "none"
+        height = f.get("height")
+        width = f.get("width")
+        media.append({
+            "url": u,
+            "quality": f.get("format_note") or f.get("format") or None,
+            "width": width,
+            "height": height,
+            "ext": f.get("ext"),
+            "mime": f.get("mime_type") if f.get("mime_type") else None,
+            "has_audio": bool(acodec),
+            "has_video": bool(vcodec),
+            "filesize": f.get("filesize"),
+        })
+
+    upload_date = info.get("upload_date")
+    ts = None
+    if isinstance(upload_date, str) and re.fullmatch(r"\d{8}", upload_date):
+        try:
+            ts = datetime.strptime(upload_date, "%Y%m%d").strftime("%Y-%m-%d")
+        except ValueError:
+            ts = upload_date
+    effective_url = info.get("webpage_url") or info.get("original_url") or url
+
+    return {
+        "platform": platform,
+        "id": str(pick("id", "display_id") or ""),
+        "url": effective_url,
+        "title": pick("title", "fulltitle"),
+        "author": pick("uploader", "channel", "creator"),
+        "author_id": pick("uploader_id", "channel_id", "channel_url"),
+        "thumbnail": pick("thumbnail"),
+        "duration": info.get("duration") or info.get("duration_string"),
+        "upload_date": ts,
+        "description": pick("description"),
+        "engagement": {
+            "views": info.get("view_count"),
+            "likes": info.get("like_count"),
+            "comments": info.get("comment_count"),
+            "reposts": info.get("repost_count"),
+        },
+        "media": media,
+        "extractor": "yt-dlp(" + (info.get("extractor_key") or "generic") + ")",
+    }
+
+
+def _try_ytdlp(url: str, platform: str):
+    out = _run(
+        [YDL_BIN, "--dump-single-json", "--no-playlist", "--no-warnings",
+         "--socket-timeout", "15", "--retries", "1", "--no-check-certificates",
+         url],
+        EXTRACT_TIMEOUT_S,
+    )
+    info = json.loads(out)
+    if not isinstance(info, dict):
+        raise ExtractError("Empty extractor result.")
+    return _normalize_ytdlp_info(info, platform, url)
+
+
+def _normalize_gallerydl(entries, platform: str, url: str) -> dict:
+    """Turn gallery-dl --dump-json output into our normalized response."""
+    first = entries[0] if entries else {}
+    media = []
+    for e in entries:
+        u = e.get("file_url") or (e.get("url") if isinstance(e.get("url"), str) else None)
+        if not u:
+            continue
+        media.append({
+            "url": u,
+            "quality": None,
+            "width": e.get("width"),
+            "height": e.get("height"),
+            "ext": e.get("extension"),
+            "mime": e.get("mime_type"),
+            "has_audio": e.get("type") == "video",
+            "has_video": e.get("type") == "video",
+            "filesize": e.get("filesize"),
+        })
+
+    def first_of(*keys):
+        for e in entries:
+            for k in keys:
+                v = e.get(k)
+                if v:
+                    return v
+        return None
+
+    return {
+        "platform": platform,
+        "id": str(first.get("id") or ""),
+        "url": url,
+        "title": first_of("title") or first.get("title"),
+        "author": first_of("author", "uploader", "username"),
+        "author_id": first_of("author_id", "uploader_id"),
+        "thumbnail": first_of("thumbnail"),
+        "duration": None,
+        "upload_date": first_of("date"),
+        "description": first_of("description"),
+        "engagement": {
+            "views": first_of("view_count"),
+            "likes": first_of("likes"),
+            "comments": first_of("comments"),
+            "reposts": None,
+        },
+        "media": media,
+        "extractor": "gallery-dl",
+    }
+
+
+def _try_gallerydl(url: str, platform: str):
+    out = _run(
+        [GDL_BIN, "--dump-json", "--no-download",
+         "--retries", "1", url],
+        EXTRACT_TIMEOUT_S,
+    )
+    lines = [l for l in out.splitlines() if l.strip()]
+    entries = []
+    for l in lines:
+        try:
+            entries.append(json.loads(l))
+        except json.JSONDecodeError:
+            continue
+    if not entries:
+        raise ExtractError("No media found.")
+    res = _normalize_gallerydl(entries, platform, url)
+    if not res["media"]:
+        raise ExtractError("No media URLs found.")
+    return res
+
+
+def _try_oembed(url: str, platform: str):
+    endpoint = OEMBED_ENDPOINTS.get(platform)
+    if not endpoint:
+        raise ExtractError("No oEmbed fallback for this platform.")
+    import urllib.request
+    import urllib.parse
+    req = urllib.request.Request(
+        endpoint.format(url=urllib.parse.quote(url, safe="")),
+        headers={"User-Agent": "InduciveSocialDownloader/1.0 (+https://inducive.ai)"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        if resp.status != 200:
+            raise ExtractError(f"oEmbed returned HTTP {resp.status}.")
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    return {
+        "platform": platform,
+        "id": "",
+        "url": url,
+        "title": data.get("title"),
+        "author": data.get("author_name"),
+        "author_id": None,
+        "thumbnail": data.get("thumbnail_url"),
+        "duration": None,
+        "upload_date": None,
+        "description": None,
+        "engagement": {},
+        "media": [],
+        "extractor": "oembed",
+        "metadata_only": True,
+    }
+
+
+def resolve(url: str, platform: str) -> dict:
+    """Run the fallback chain; raise ExtractError if every source fails."""
+    errors: list[str] = []
+    # 1. yt-dlp
+    try:
+        return _try_ytdlp(url, platform)
+    except ExtractError as e:
+        errors.append(f"yt-dlp: {e.reason}")
+    # 2. gallery-dl (secondary, only for supported platforms)
+    if platform in GALLERY_DL_PLATFORMS:
+        try:
+            return _try_gallerydl(url, platform)
+        except ExtractError as e:
+            errors.append(f"gallery-dl: {e.reason}")
+    # 3. oEmbed (metadata only)
+    try:
+        return _try_oembed(url, platform)
+    except ExtractError as e:
+        errors.append(f"oembed: {e.reason}")
+    raise ExtractError("Could not resolve media from any source: " + " | ".join(errors))

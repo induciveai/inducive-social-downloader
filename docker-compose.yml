@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    env_file:
+      - .env
+    volumes:
+      - ./certs:/certs:ro
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
