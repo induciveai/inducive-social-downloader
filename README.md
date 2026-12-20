@@ -47,6 +47,12 @@ The container serves HTTPS on 443 with a self-signed cert mounted from `./certs`
 (Cloudflare SSL mode "full" does not validate it). `GATEWAY_SECRET` comes from
 `.env` (never committed).
 
+**Deploy model**: this service runs in Docker on inducive-1 (the company VM), so
+it is deployed by hand with the command above — it intentionally has no GitHub
+Actions deploy workflow (unlike the webreader/feedline Workers, which deploy from
+`.github/workflows/deploy.yml`). GitHub Actions only runs CI (`ci.yml`, the
+pytest suite); nothing auto-deploys.
+
 ## Endpoints (through the gateway)
 
 ```
