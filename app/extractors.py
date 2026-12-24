@@ -26,6 +26,7 @@ MAX_OUTPUT_BYTES = int(os.environ.get("MAX_OUTPUT_BYTES", str(2 * 1024 * 1024)))
 
 YDL_BIN = os.environ.get("YDL_BIN", "yt-dlp")
 GDL_BIN = os.environ.get("GDL_BIN", "gallery-dl")
+YOUTUBE_CLIENTS_WITH_A_COMBINED_FILE = "youtube:player_client=default,android"
 
 # Platforms gallery-dl can help with (secondary source).
 GALLERY_DL_PLATFORMS = {"instagram", "x"}
@@ -103,6 +104,20 @@ def _reason_from_stderr(stderr: bytes) -> str:
     return "Extractor failed."
 
 
+def _has_stream(ext: str | None) -> bool:
+    return (ext or "none") != "none"
+
+
+def _streams(f: dict) -> tuple[bool, bool]:
+    vcodec = f.get("vcodec")
+    acodec = f.get("acodec")
+    has_video = vcodec != "none" if vcodec else _has_stream(f.get("video_ext"))
+    if acodec:
+        return has_video, acodec != "none"
+    unnamed_muxed_file = not vcodec and has_video and "/tweet_video/" not in f["url"]
+    return has_video, _has_stream(f.get("audio_ext")) or unnamed_muxed_file
+
+
 def _normalize_ytdlp_info(info: dict, platform: str, url: str) -> dict:
     """Turn a yt-dlp info dict into our normalized response."""
     def pick(*keys):
@@ -128,9 +143,8 @@ def _normalize_ytdlp_info(info: dict, platform: str, url: str) -> dict:
         note = (f.get("format_note") or "").lower()
         if "storyboard" in note or "default" == note and not f.get("height"):
             continue
-        vcodec = (f.get("vcodec") or "none") != "none"
-        acodec = (f.get("acodec") or "none") != "none"
-        if not vcodec and not acodec:
+        has_video, has_audio = _streams(f)
+        if not has_video and not has_audio:
             continue
         key = u
         if key in seen:
@@ -145,8 +159,8 @@ def _normalize_ytdlp_info(info: dict, platform: str, url: str) -> dict:
             "height": height,
             "ext": f.get("ext"),
             "mime": f.get("mime_type") if f.get("mime_type") else None,
-            "has_audio": bool(acodec),
-            "has_video": bool(vcodec),
+            "has_audio": has_audio,
+            "has_video": has_video,
             "filesize": f.get("filesize"),
         })
 
@@ -185,6 +199,7 @@ def _try_ytdlp(url: str, platform: str):
     out = _run(
         [YDL_BIN, "--dump-single-json", "--no-playlist", "--no-warnings",
          "--socket-timeout", "15", "--retries", "1", "--no-check-certificates",
+         "--extractor-args", YOUTUBE_CLIENTS_WITH_A_COMBINED_FILE,
          url],
         EXTRACT_TIMEOUT_S,
     )
