@@ -1,4 +1,5 @@
-FROM python:3.12-slim
+# Pinned so a rebuild cannot silently pull a different base; bump the digest for security updates.
+FROM python:3.12-slim@
 
 WORKDIR /app
 
